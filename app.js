@@ -1,7 +1,12 @@
-import { YEAR, MONTHS, CATS, WIDGETS, today, parse, uid, monthGrid, shiftMonth, monthIndex, clampMonth, yearPos, progress, activeList, isFull, monthDays, byTime, upcoming, latest, move, parseBackup } from './logic.js';
+import { YEAR, MONTHS, CATS, REPEATS, WIDGETS, today, parse, uid, isDate, monthGrid, shiftMonth, monthIndex, clampMonth, yearPos, progress, isFull, monthDays, upcoming, occurrences, setDone, place, latest, move, parseBackup } from './logic.js';
+import { monday, addDays, weekTime, tickForma } from './logic.js';
+import { cloud, photos, putPhoto, startCloud, syncNow, turnOn, turnOff, join } from './cloud.js';
+import { toIcs } from './ics.js';
 import { state, problem, brokenRaw, exportAll, replaceAll, resetAll, onOtherTab } from './store.js';
 import { h, btn, row, pencil, pen, persist, onCommit, commit, linked, openForm, adder, tick, checklist, switcher } from './ui.js';
 import { boardView } from './board.js';
+import { scheduleView } from './schedule.js';
+import { addEntry, editOcc } from './entries.js';
 
 const app = document.getElementById('app');
 const fmt = (s, o = { weekday: 'long', day: 'numeric', month: 'long' }) => parse(s).toLocaleDateString('uk-UA', o);
@@ -20,7 +25,7 @@ function render() {
   day = today();
   const [, view, more] = VIEWS[tab];
   document.body.className = 'v-' + tab;
-  app.replaceChildren(...[!more && state.hint && hint(), view()].flat().filter(Boolean));
+  app.replaceChildren(...[!more && state.hint && hint(), view()].flat(2).filter(Boolean));
   document.getElementById('nav').replaceChildren(...Object.entries(VIEWS).filter(([, v]) => !v[2]).map(([id, [name]]) => {
     const b = btn(name, () => go(id));
     if (id === tab) b.setAttribute('aria-current', 'page');
@@ -53,62 +58,47 @@ function timeline() {
 }
 
 // ---- записи календаря
-const entryFields = [['title', 'Назва', 'text', { required: true }], ['date', 'Дата', 'date', { required: true }], ['time', 'Час (можна без нього)', 'time'],
-  ['cat', 'Категорія', 'select', { options: Object.fromEntries(Object.entries(CATS).map(([k, [n]]) => [k, n])) }], ['note', 'Нотатка (посилання теж можна)', 'textarea']];
-const addEntry = date => openForm({ title: 'Новий запис', k: 'e-add', fields: entryFields, value: { date, cat: 'edit' }, save: v => {
-  state.entries.push({ id: uid(), done: false, ...v });
-  if (tab === 'cal') { picked = v.date; ym = v.date.slice(0, 7); }
-} });
-const editEntry = e => openForm({ title: 'Змінити запис', k: 'e' + e.id, fields: entryFields, value: e, del: () => { state.entries = state.entries.filter(x => x !== e); }, save: v => {
-  Object.assign(e, v);
-  if (tab === 'cal') { picked = v.date; ym = v.date.slice(0, 7); }
-} });
+const showDay = v => { if (tab === 'cal' && v.date) { picked = v.date; ym = v.date.slice(0, 7); } };
+const calList = date => occurrences(state, date).filter(o => o.kind === 'entry' || o.kind === 'repeat');
 function dayEntries(date) {
-  const list = state.entries.filter(e => e.date === date).sort(byTime);
+  const list = calList(date);
   return [
-    list.length ? h('ul', { className: 'entries' }, list.map(e => h('li', { className: 'c-' + CATS[e.cat][1] },
-      h('div', {}, tick('te' + e.id, e.title, e.done, v => { e.done = v; }), h('small', {}, [e.time, CATS[e.cat][0]].filter(Boolean).join(' · ')), e.note && h('p', {}, linked(e.note))),
-      pen(e.title, 'e' + e.id, () => editEntry(e))))) : h('p', { className: 'mute' }, 'Записів нема.'),
-    h('button', { type: 'button', textContent: '+ запис', 'data-k': 'e-add', onclick: () => addEntry(date) }),
+    list.length ? h('ul', { className: 'entries' }, list.map(o => h('li', { className: 'c-' + CATS[o.cat][1] },
+      h('div', {}, tick('te' + o.id, o.title, o.done, v => setDone(state, o, v)), h('small', {}, [o.time && `${o.time}, ${o.dur} хв`, CATS[o.cat][0], o.kind === 'repeat' && REPEATS[o.ref.repeat].toLowerCase()].filter(Boolean).join(' · ')), o.note && h('p', {}, linked(o.note))),
+      pen(o.title, 'e' + o.id, () => editOcc(o, 'e' + o.id))))) : h('p', { className: 'mute' }, 'Записів нема.'),
+    h('button', { type: 'button', textContent: '+ запис', 'data-k': 'e-add', onclick: () => addEntry({ date, done: showDay }) }),
   ];
 }
 
-// ---- Сьогодні
-const dayData = date => (state.days[date] ||= { easy: false, full: false, note: '', done: {} });
-function todayView() {
-  const date = day, d = state.days[date], easy = !!d?.easy, list = activeList(state, date);
-  const done = list.filter(x => d?.done[x.id]).length;
-  const note = h('textarea', { id: 'note', rows: 4, value: d?.note || '', placeholder: 'Думка, ідея, що запамʼяталося', oninput: () => { dayData(date).note = note.value; persist(); } });
-  return [
-    h1(fmt(date)),
-    timeline(),
-    h('div', { className: 'cols' },
-      h('section', {},
-        h('div', { className: 'sec' }, h('h2', {}, easy ? 'Малі справи' : 'Справи на день'),
-          h('label', { className: 'switch' }, h('input', { type: 'checkbox', role: 'switch', checked: easy, 'data-k': 'easy', onchange: e => { dayData(date).easy = e.target.checked; commit(); } }), 'Легкий день')),
-        h('p', { className: 'mute', role: 'status' }, list.length && done === list.length ? 'На сьогодні все. Далі день твій.' : easy ? 'Зробиш ці справи, і день зарахується як повний.' : done ? `Зроблено ${done} з ${list.length}.` : 'Почни з будь-якої.'),
-        checklist(list, 'add-day', { isDone: x => !!d?.done[x.id], setDone: (x, v) => { dayData(date).done[x.id] = v; }, fresh: {} })),
-      h('div', {},
-        h('section', {}, h('h2', {}, 'У календарі'), dayEntries(date)),
-        h('section', {}, h('h2', {}, h('label', { htmlFor: 'note' }, 'Нотатка дня ', pencil())), note))),
-  ];
+// ---- підсумок тижня
+const ASK = [['good', 'Що вийшло?'], ['hard', 'Що заважало?'], ['next', 'Що одне робимо наступного тижня?']];
+const emptyReview = { good: '', hard: '', next: '' };
+const weekName = m => `${short(m)} – ${short(addDays(m, 6))}`;
+const reviewForm = () => h('section', {}, h('h2', {}, 'Підсумок тижня'), h('p', { className: 'mute' }, 'Можна по кілька слів. Пропустити теж можна.'),
+  ASK.map(([k, q]) => { const el = h('textarea', { rows: 2, value: state.reviews[monday(day)]?.[k] || '', oninput: () => { (state.reviews[monday(day)] ||= { ...emptyReview })[k] = el.value; persist(); } }); return h('label', { className: 'field' }, h('span', {}, q), el); }),
+  btn('Зберегти копію', backup));
+function weekFocus() {
+  const next = state.reviews[addDays(monday(day), -7)]?.next;
+  return next && h('p', { className: 'focus' }, h('b', {}, 'Цього тижня: '), next);
 }
+const editReview = m => openForm({ title: 'Тиждень ' + weekName(m), k: 'r' + m, value: state.reviews[m] || emptyReview, fields: ASK.map(([k, q]) => [k, q, 'textarea']), save: v => { state.reviews[m] = v; }, del: state.reviews[m] && (() => { delete state.reviews[m]; }) });
 
 // ---- Календар
 function calView() {
   const [y, m] = [+ym.slice(0, 4), +ym.slice(5) - 1];
   const cells = monthGrid(y, m).map(date => {
-    const list = state.entries.filter(e => e.date === date).sort(byTime);
+    const list = calList(date);
     return h('div', { className: ['cell', !date.startsWith(ym) && 'out', date === day && 'now', date === picked && 'on'].filter(Boolean).join(' '),
       ondragover: e => { if (e.dataTransfer.types.includes('text/entry')) e.preventDefault(); },
       ondrop: e => {
         e.preventDefault();
-        const x = state.entries.find(x => x.id === e.dataTransfer.getData('text/entry'));
-        if (x) { x.date = date; picked = date; commit(); }
+        const [from, id] = e.dataTransfer.getData('text/entry').split('/');
+        const o = isDate(from) && from !== date && calList(from).find(o => o.id === id);
+        if (o) { place(state, o, { date }); picked = date; commit(); }
       } },
     h('button', { type: 'button', textContent: +date.slice(8), 'aria-label': `${fmt(date)}, записів: ${list.length}`, 'aria-pressed': date === picked, 'data-k': 'd' + date, onclick: () => { picked = date; render(); } }),
     list.slice(0, 3).map(e => h('span', { className: `chip c-${CATS[e.cat][1]}${e.done ? ' done' : ''}`, 'aria-hidden': 'true', draggable: true, textContent: e.title, title: e.title,
-      ondragstart: ev => ev.dataTransfer.setData('text/entry', e.id), onclick: () => { picked = date; render(); } })),
+      ondragstart: ev => ev.dataTransfer.setData('text/entry', `${date}/${e.id}`), onclick: () => { picked = date; render(); } })),
     list.length > 3 && h('small', { 'aria-hidden': 'true' }, '+' + (list.length - 3)));
   });
   const step = n => () => { ym = shiftMonth(ym, n); render(); };
@@ -150,8 +140,19 @@ const widgetBody = {
     return [h('p', { className: 'big' }, String(full), h('small', {}, ' · повні дні')), h('p', { className: 'mute' }, `Ще днів, коли щось зроблено: ${some}. Легкі дні теж тут.`)];
   },
   next: () => {
-    const list = upcoming(state.entries, day);
+    const list = upcoming(state, day);
     return list.length ? h('ul', { className: 'next' }, list.map(e => h('li', {}, h('button', { type: 'button', className: 'quiet', onclick: () => { picked = e.date; ym = e.date.slice(0, 7); go('cal'); } }, h('i', { className: 'dot c-' + CATS[e.cat][1] }), h('b', {}, short(e.date)), ' ', e.title)))) : h('p', { className: 'mute' }, 'Попереду записів нема.');
+  },
+  time: () => {
+    const all = Object.entries(weekTime(state, day)).sort((a, b) => b[1][0] - a[1][0]), top = all[0]?.[1][0], hrs = m => (m / 60).toLocaleString('uk-UA', { maximumFractionDigits: 1 });
+    return all.length ? [h('p', { className: 'mute' }, 'Годин зроблено із запланованих'), h('ul', { className: 'hours' }, all.map(([cat, [plan, done]]) => h('li', { className: 'c-' + CATS[cat][1] }, h('span', {}, CATS[cat][0]), h('small', {}, `${hrs(done)} з ${hrs(plan)}`),
+      h('span', { className: 'span', 'aria-hidden': 'true', style: `width:${plan / top * 100}%` }, h('i', { style: `width:${done / plan * 100}%` })))))] : h('p', { className: 'mute' }, 'Цього тижня ще нічого не стоїть на годинах.');
+  },
+  review: () => {
+    const now = monday(day), list = Object.keys(state.reviews).filter(m => m !== now).sort().reverse();
+    const one = m => h('li', {}, h('div', {}, h('b', {}, weekName(m)), ASK.map(([k, q]) => state.reviews[m][k] && h('p', {}, h('small', {}, q + ' '), state.reviews[m][k]))), pen(weekName(m), 'r' + m, () => editReview(m)));
+    return [state.reviews[now] ? h('ul', { className: 'reviews' }, one(now)) : h('button', { type: 'button', textContent: 'Записати цей тиждень', 'data-k': 'r' + now, onclick: () => editReview(now) }),
+      list.length > 0 && h('details', { className: 'logs' }, h('summary', {}, `Минулі тижні: ${list.length}`), h('ul', { className: 'reviews' }, list.map(one)))];
   },
   number: w => {
     const now = latest(w.logs)?.value ?? 0;
@@ -188,10 +189,41 @@ function dashView() {
 }
 
 // ---- Дані
-function download(text, name) {
-  const a = h('a', { href: URL.createObjectURL(new Blob([text], { type: 'application/json' })), download: name });
+function download(text, name, type = 'application/json') {
+  const a = h('a', { href: URL.createObjectURL(new Blob([text], { type })), download: name });
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
+function backup() {
+  const ids = new Set(state.boards.flatMap(b => b.notes).filter(n => n.photo).map(n => n.id));
+  download(exportAll(Object.fromEntries([...photos].filter(([id]) => ids.has(id)))), `plan-2027-${day}.json`);
+}
+const clock = t => new Date(t).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' });
+let note = '';
+function syncSection() {
+  const act = async (fn, wait) => { note = wait; render(); try { await fn(); note = ''; } catch (e) { note = `Не вийшло: ${e.message}.`; } render(); };
+  const say = h('p', { role: 'status' }, note || (cloud.error ? `Синхронізація зупинилась: ${cloud.error}.` : cloud.on ? (cloud.at ? `Працює. Останній раз о ${clock(cloud.at)}.` : 'Зʼєднуюсь…') : ''));
+  if (cloud.on) return [h('p', {}, 'План на твоїх пристроях однаковий. У сховищі він зашифрований.'), say, row(btn('Оновити зараз', () => syncNow()), btn('Вимкнути тут', () => { turnOff(); note = ''; render(); }, 'quiet'))];
+  if (cloud.ready) return [h('p', {}, '«Форма» на цьому пристрої вже підключена, тож ключ і пароль не потрібні. План ляже зашифрованим файлом у те саме приватне сховище на GitHub.'), say, btn('Увімкнути синхронізацію', () => act(turnOn, 'Зʼєднуюсь…'), 'p')];
+  const code = h('input', { autocomplete: 'off', autocapitalize: 'none', spellcheck: false, required: true }), pass = h('input', { type: 'password', autocomplete: 'off', required: true });
+  return [h('p', {}, 'Найпростіше: підключи в цьому ж браузері «Форму» (вкладка «Дані»), потім онови цю сторінку.'), h('a', { href: '../forma/', className: 'link' }, 'Відкрити «Форму»'), say,
+    h('details', { className: 'logs', open: !!note }, h('summary', {}, 'Підключити кодом'), h('p', { className: 'mute' }, 'Код бери на підключеному пристрої: «Форма» → «Дані» → «Камера не працює» → «Скопіювати код».'),
+      h('form', { onsubmit: e => { e.preventDefault(); act(() => join(code.value, pass.value.trim()), 'Підключаю, це кілька секунд…'); } }, h('label', { className: 'field' }, h('span', {}, 'Код'), code), h('label', { className: 'field' }, h('span', {}, 'Пароль від синхронізації «Форми»'), pass), h('button', { className: 'p', textContent: 'Підключити' })))];
+}
+function icsSection() {
+  const before = h('select', {}, [[5, 'за 5 хвилин'], [10, 'за 10 хвилин'], [30, 'за 30 хвилин'], [60, 'за годину']].map(([v, t]) => h('option', { value: v, textContent: t, selected: v === 10 })));
+  const daily = h('input', { type: 'checkbox', role: 'switch', checked: true }), said = h('p', { role: 'status' });
+  const save = async () => {
+    const { text, count } = toIcs(state, day, { before: +before.value, daily: daily.checked }), name = 'plan-2027.ics';
+    const file = new File([text], name, { type: 'text/calendar' });
+    said.textContent = `У файлі справ і записів: ${count}.`;
+    if (matchMedia('(pointer:coarse)').matches && navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+    download(text, name, 'text/calendar');
+  };
+  return [h('p', {}, 'Сам сайт нагадати не може, коли він закритий. Тому нагадує календар телефона: збережи файл і додай його туди.'),
+    h('label', { className: 'field' }, h('span', {}, 'Нагадати'), before), h('label', { className: 'switch' }, daily, 'Додати й щоденні справи'), btn('Зберегти файл для календаря', save, 'p'), said,
+    h('details', { className: 'logs' }, h('summary', {}, 'Як додати'), h('p', {}, 'iPhone: відкрий файл і натисни «Додати все».'), h('p', {}, 'Google Календар: на компʼютері відкрий calendar.google.com, «Налаштування», «Імпорт та експорт». Події зʼявляться і в телефоні.'), h('p', {}, 'Зміни в плані самі туди не переходять. Зроби для плану окремий календар: перед новим файлом його легко видалити й не матимеш подвійних подій.'))];
+}
+const everywhere = () => (cloud.on ? ' Синхронізація ввімкнена, тож це зміниться на всіх пристроях.' : '');
 function dataView() {
   const said = h('p', { role: 'status' });
   const attempt = (fn, ok) => {
@@ -204,22 +236,27 @@ function dataView() {
     let next;
     try { next = parseBackup(await f.text()); } catch (e) { said.textContent = e.message + ' Твої дані не змінено.'; file.value = ''; return; }
     file.value = '';
-    if (confirm(`Замінити все, що зараз на сайті, даними з файлу «${f.name}»? Записів календаря: ${next.entries.length}, дощок: ${next.boards.length}, дашбордів: ${next.dashes.length}.`)) attempt(() => replaceAll(next), 'Відновлено з копії.');
+    if (confirm(`Замінити все, що зараз на сайті, даними з файлу «${f.name}»? Записів календаря: ${next.state.entries.length}, дощок: ${next.state.boards.length}, дашбордів: ${next.state.dashes.length}.${everywhere()}`)) {
+      attempt(() => replaceAll(next.state), 'Відновлено з копії.');
+      try { for (const [id, url] of Object.entries(next.photos)) await putPhoto(id, url); } catch { document.querySelector('#app [role=status]').textContent = 'План відновлено, але не всі фото вмістилися в памʼять браузера.'; }
+    }
   } });
   return [
     h1('Дані'), said,
-    h('section', {}, h('h2', {}, 'Резервна копія'), h('p', {}, 'Усе лежить тільки в цьому браузері. Якщо очистити його дані або змінити телефон, план зникне, тому час від часу зберігай копію.'),
-      btn('Зберегти копію', () => download(exportAll(), `plan-2027-${day}.json`), 'p'),
+    h('section', {}, h('h2', {}, 'Телефон і компʼютер'), syncSection()),
+    h('section', {}, h('h2', {}, 'Нагадування'), icsSection()),
+    h('section', {}, h('h2', {}, 'Резервна копія'), h('p', {}, 'Файл з усім планом і фото, без шифрування. Нікому його не надсилай.' + (cloud.on ? '' : ' Без синхронізації план є лише в цьому браузері, тому час від часу зберігай копію.')),
+      btn('Зберегти копію', backup, 'p'),
       brokenRaw() && btn('Завантажити непрочитані дані', () => download(brokenRaw(), 'plan-2027-broken.json'))),
     h('section', {}, h('h2', {}, 'Відновити з копії'), h('label', { className: 'field' }, h('span', {}, 'Вибери файл .json. Перед заміною сайт перепитає.'), file)),
     h('section', {}, h('h2', {}, 'Почати спочатку'), h('p', {}, 'Поверне початковий план і прибере всі твої зміни.'),
-      btn('Скинути все', () => { if (confirm('Прибрати всі зміни й повернути початковий план? Скасувати це не можна.')) attempt(resetAll, 'Повернуто початковий план.'); })),
+      btn('Скинути все', () => { if (confirm('Прибрати всі зміни й повернути початковий план? Скасувати це не можна.' + everywhere())) attempt(resetAll, 'Повернуто початковий план.'); })),
   ];
 }
 
 // третє поле: не показувати в нижньому меню
 const VIEWS = {
-  today: ['Сьогодні', todayView],
+  today: ['Графік', () => [weekFocus(), scheduleView({ day, timeline }), parse(day).getDay() === 0 && reviewForm()].flat()],
   cal: ['Календар', calView],
   year: ['Рік', yearView],
   board: ['Дошка', boardView],
@@ -229,11 +266,21 @@ const VIEWS = {
 onCommit(() => { if (state.days[day]) state.days[day].full = isFull(state, day); }, render);
 document.getElementById('data').onclick = () => go('data');
 onOtherTab(() => location.reload()); // інша вкладка вже зберегла новіше
-const newDay = () => { if (!document.hidden && day !== today() && !document.querySelector('dialog')) render(); };
-document.addEventListener('visibilitychange', newDay);
-setInterval(newDay, 60e3);
+const forma = () => { try { return localStorage.getItem('forma-v2'); } catch { return null; } };
+let down = false; // палець або кнопка миші натиснуті: щось саме тягнуть
+addEventListener('pointerdown', () => { down = true; }, true);
+for (const x of ['pointerup', 'pointercancel']) addEventListener(x, () => { down = false; }, true);
+addEventListener('blur', e => { if (e.target === window) down = false; }); // лише вікно, не кнопка, що втратила фокус
+const typing = () => !document.hidden && document.activeElement?.matches('textarea,input:not([type=checkbox],[type=radio],[type=file])');
+const busy = () => !!document.querySelector('dialog') || down || typing();
+// новий день або тренування, закінчене у «Формі»
+const refresh = () => { if (document.hidden || busy()) return; if (tickForma(state, forma(), today())) { persist(); render(); } else if (day !== today()) render(); };
+document.addEventListener('visibilitychange', refresh);
+addEventListener('storage', e => { if (e.key === 'forma-v2') refresh(); });
+setInterval(refresh, 60e3);
 addEventListener('pageshow', e => { if (e.persisted) location.reload(); }); // сторінка з «Назад» могла застаріти
-render();
+render(); refresh();
 if (problem) Object.assign(document.getElementById('warn'), { hidden: false, textContent: problem });
+startCloud({ busy, changed: got => { if (got || (tab === 'data' && !busy())) render(); } });
 navigator.storage?.persist?.();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');

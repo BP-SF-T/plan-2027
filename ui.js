@@ -23,6 +23,7 @@ export function persist() {
 }
 let before, draw;
 export const onCommit = (prepare, render) => { before = prepare; draw = render; };
+export const redraw = () => draw();
 export const commit = () => { before(); persist(); draw(); };
 
 export function focusKey(k) {
@@ -36,7 +37,7 @@ export function linked(text) {
 }
 
 // Одне вікно на всі олівці. fields: [ключ, підпис, тип, { required, options }]
-export function openForm({ title, fields, value = {}, k, save: onSave, del, moveBy }) {
+export function openForm({ title, fields, value = {}, k, save: onSave, del, moveBy, extra }) {
   const back = k || document.activeElement?.dataset.k;
   const read = {};
   const rows = fields.map(([key, label, type = 'text', o = {}]) => {
@@ -49,10 +50,10 @@ export function openForm({ title, fields, value = {}, k, save: onSave, del, move
     const el = type === 'select'
       ? h('select', {}, Object.entries(o.options).map(([val, name]) => h('option', { value: val, textContent: name, selected: val === v })))
       : type === 'textarea' ? h('textarea', { rows: 3, value: v })
-      : h('input', { type, value: v, ...(type === 'number' && { step: 'any', inputMode: 'decimal' }), ...(type === 'date' && { min: '2000-01-01', max: '2099-12-31' }) });
+      : h('input', { type, value: v, ...(type === 'number' && { step: 'any', inputMode: o.whole ? 'numeric' : 'decimal', min: o.min ?? '', max: o.max ?? '' }), ...(type === 'date' && { min: '2000-01-01', max: '2099-12-31' }) });
     if (o.required) el.required = true;
     read[key] = () => {
-      if (type === 'number') return el.value === '' ? 0 : +el.value;
+      if (type === 'number') return o.whole ? Math.round(+el.value) : +el.value;
       if (o.required) el.value = el.value.trim(); // самі пробіли не вважаємо назвою
       return el.value.trim();
     };
@@ -67,6 +68,7 @@ export function openForm({ title, fields, value = {}, k, save: onSave, del, move
     onSave(out); commit(); close();
   } },
     h('h2', {}, title), rows,
+    extra?.(() => close()),
     moveBy && row(btn('Вище', () => { moveBy(-1); commit(); }), btn('Нижче', () => { moveBy(1); commit(); })),
     h('div', { className: 'row end' },
       del && btn('Видалити', () => { if (confirm('Видалити?')) { del(); commit(); close(); } }, 'quiet'),

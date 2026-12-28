@@ -2,10 +2,10 @@
 export function seed() {
   let n = 0;
   const id = () => 's' + ++n;
-  const texts = (...t) => t.map(text => ({ id: id(), text }));
+  const texts = (...t) => t.map(([text, time = '', dur = 60, cat = 'other']) => ({ id: id(), text, time, dur, cat }));
   const steps = (...t) => t.map(text => ({ id: id(), text, done: false }));
   const month = (focus, goal, ...t) => ({ focus, goal, steps: steps(...t) });
-  const entry = (date, title, cat, note = '') => ({ id: id(), date, title, time: '', cat, note, done: false });
+  const entry = (date, title, cat, note = '') => ({ id: id(), date, title, time: '', dur: 60, cat, note, repeat: '', done: false });
   const note = (x, y, color, text) => ({ id: id(), x, y, color, text });
   const notes = [
     note(0, 0, 'blue', '3 роботи в портфоліо'), note(230, 40, 'blue', 'Перші 20 листів'), note(460, 0, 'blue', 'Постійний клієнт'),
@@ -14,9 +14,11 @@ export function seed() {
   ];
   return {
     hint: true,
-    daily: texts('Встати о 7, телефон не біля ліжка', 'Сніданок', 'Тренування https://bp-sf-t.github.io/forma/', 'Англійська вголос, 15 хв', 'Монтаж, 2 години', 'Крафт або прогулянка, 30 хв', 'Телефон на зарядку подалі о 23:30'),
-    easy: texts('Нормально поїсти', '5 хвилин руху', '10 хвилин курсу'),
+    daily: texts(['Встати о 7, телефон не біля ліжка', '07:00', 15, 'body'], ['Сніданок', '07:30', 30, 'body'], ['Тренування https://bp-sf-t.github.io/forma/', '17:00', 60, 'body'],
+      ['Англійська вголос, 15 хв', '12:30', 15, 'study'], ['Монтаж, 2 години', '10:00', 120, 'edit'], ['Крафт або прогулянка, 30 хв', '19:00', 30, 'craft'], ['Телефон на зарядку подалі о 23:30', '23:30', 15, 'body']),
+    easy: texts(['Нормально поїсти', '', 30, 'body'], ['5 хвилин руху', '', 5, 'body'], ['10 хвилин курсу', '', 10, 'study']),
     days: {},
+    reviews: {},
     entries: [
       entry('2027-01-04', 'Перевірити строк подачі заявки на Фанкон', 'craft', 'https://entry.fancon.ua/'),
       entry('2027-06-05', 'Фанкон', 'event'), entry('2027-06-06', 'Фанкон', 'event'),
@@ -43,6 +45,8 @@ export function seed() {
         { id: id(), type: 'number', title: 'Роботи в портфоліо', target: 3, logs: [] },
         { id: id(), type: 'next', title: 'Найближче' },
         { id: id(), type: 'list', title: 'Для портфоліо', items: steps('Розмовне відео', 'Відео з події', 'Коротке вертикальне відео') },
+        { id: id(), type: 'time', title: 'Час за тиждень' },
+        { id: id(), type: 'review', title: 'Підсумки тижнів' },
       ],
     }],
   };

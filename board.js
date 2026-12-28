@@ -1,7 +1,8 @@
 // Дошка: нотатки на полотні, яке тягнеться й масштабується мишею або пальцями.
 import { state } from './store.js';
 import { uid } from './logic.js';
-import { h, btn, pen, persist, openForm, switcher } from './ui.js';
+import { photos, putPhoto, dropPhoto, shrink } from './cloud.js';
+import { h, btn, pen, persist, commit, openForm, switcher } from './ui.js';
 
 let current;
 const views = {}; // положення полотна, поки сайт відкритий
@@ -73,20 +74,34 @@ export function boardView() {
   };
   const linkBtn = btn('З’єднати', () => { linking = !linking; from = null; say(); });
 
-  const fields = [['text', 'Текст', 'textarea', { required: true }], ['color', 'Колір', 'color']];
-  const edit = n => openForm({ title: 'Нотатка', fields, value: n, k: 'n' + n.id, save: v => Object.assign(n, v), del: () => {
+  const fields = n => [['text', n?.photo ? 'Підпис (можна без нього)' : 'Текст', 'textarea', { required: !n?.photo }], ['color', 'Колір', 'color']];
+  const edit = n => openForm({ title: n.photo ? 'Фото' : 'Нотатка', fields: fields(n), value: n, k: 'n' + n.id, save: v => Object.assign(n, v), del: () => {
     board.notes = board.notes.filter(x => x !== n);
     board.links = board.links.filter(l => !l.includes(n.id));
     if (from === n.id) from = null;
+    if (n.photo) dropPhoto(n.id).catch(() => {});
   } });
-  const add = () => openForm({ title: 'Нова нотатка', fields, value: { color: 'yellow' }, k: 'n-add', save: val => {
-    const v = views[board.id], step = board.notes.length % 6 * 22; // щоб нові не лягали точно одна на одну
-    board.notes.push({ id: uid(), x: Math.round((port.clientWidth / 2 - v.x) / v.z - 80 + step), y: Math.round((port.clientHeight / 2 - v.y) / v.z - 40 + step), ...val });
+  const push = val => {
+    // дошку шукаємо наново: поки зменшувалось фото, синхронізація могла оновити план
+    const notes = (state.boards.find(b => b.id === board.id) || board).notes, v = views[board.id], step = notes.length % 6 * 22; // щоб нові не лягали точно одна на одну
+    notes.push({ id: uid(), x: Math.round((port.clientWidth / 2 - v.x) / v.z - 80 + step), y: Math.round((port.clientHeight / 2 - v.y) / v.z - 40 + step), ...val });
+  };
+  const add = () => openForm({ title: 'Нова нотатка', fields: fields(), value: { color: 'yellow' }, k: 'n-add', save: push });
+  const file = h('input', { type: 'file', accept: 'image/*', multiple: true, className: 'sr', tabIndex: -1, 'aria-hidden': 'true', onchange: async () => {
+    let bad = '';
+    for (const f of file.files) {
+      const id = uid();
+      try { await putPhoto(id, await shrink(f)); } catch { bad = f.name; continue; }
+      push({ id, text: '', color: 'grey', photo: true });
+      persist();
+    }
+    commit();
+    if (bad) setTimeout(() => document.querySelector('.v-board .status')?.append(`Не вдалося додати «${bad}»: це не фото або в браузері мало місця.`)); // після перемальовування дошки
   } });
 
   for (const n of board.notes) {
-    const el = els[n.id] = h('div', { className: `note c-${n.color}`, tabIndex: 0, role: 'group', 'aria-label': `Нотатка: ${n.text}. Стрілки рухають, Enter відкриває`, 'data-k': 'note' + n.id, ondblclick: () => { if (!linking) edit(n); } },
-      h('span', {}, n.text), pen(n.text, 'n' + n.id, () => edit(n)));
+    const el = els[n.id] = h('div', { className: `note c-${n.color}`, tabIndex: 0, role: 'group', 'aria-label': `${n.photo ? 'Фото' : 'Нотатка'}: ${n.text}. Стрілки рухають, Enter відкриває`, 'data-k': 'note' + n.id, ondblclick: () => { if (!linking) edit(n); } },
+      n.photo && (photos.has(n.id) ? h('img', { src: photos.get(n.id), alt: '', draggable: false, onload: drawLines }) : h('small', {}, 'Фото ще не завантажилось')), n.text && h('span', {}, n.text), pen(n.text || 'фото', 'n' + n.id, () => edit(n)));
     el.dataset.id = n.id;
     el.onkeydown = e => {
       if (e.target !== el) return;
@@ -152,7 +167,7 @@ export function boardView() {
   return [
     h('h1', { className: 'sr', tabIndex: -1 }, 'Дошка'),
     h('div', { className: 'row tools' }, switcher(state.boards, board, id => { current = id; linking = false; from = null; }, { one: 'дошка', make: name => ({ id: uid(), name, notes: [], links: [] }) })),
-    h('div', { className: 'row tools' }, h('button', { type: 'button', className: 'p', textContent: '+ нотатка', 'data-k': 'n-add', onclick: add }), linkBtn),
+    h('div', { className: 'row tools' }, h('button', { type: 'button', className: 'p', textContent: '+ нотатка', 'data-k': 'n-add', onclick: add }), btn('+ фото', () => file.click()), file, linkBtn),
     status, port,
   ];
 }

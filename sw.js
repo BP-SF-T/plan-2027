@@ -1,8 +1,8 @@
 // Офлайн: спершу мережа (щоб оновлення доходили), без неї — кеш.
 // На цьому ж домені живуть інші сайти, тому чистимо тільки свої старі кеші.
 const PREFIX = 'plan2027-';
-const CACHE = PREFIX + 'v1';
-const FILES = ['./', 'index.html', 'style.css', 'app.js', 'board.js', 'ui.js', 'logic.js', 'seed.js', 'store.js', 'manifest.webmanifest', 'icon.svg'];
+const CACHE = PREFIX + 'v2';
+const FILES = ['./', 'index.html', 'style.css', 'schedule.css', 'app.js', 'schedule.js', 'entries.js', 'board.js', 'cloud.js', 'sync.js', 'merge.js', 'ics.js', 'ui.js', 'logic.js', 'seed.js', 'store.js', 'manifest.webmanifest', 'icon.svg'];
 
 self.addEventListener('install', e => {
   self.skipWaiting();
