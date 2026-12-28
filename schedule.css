@@ -10,7 +10,7 @@
 .load{position:relative;display:block;height:8px;background:var(--line)}.load i{display:block;height:100%;background:var(--a)}.load.much i{background:var(--now)}
 .load b{position:absolute;top:-3px;bottom:-3px;width:2px;margin-left:-1px;background:var(--ink)}
 .head-day .load{height:4px;margin:3px 4px 1px;background:#ffffff38}.head-day .load i{background:#fff}.head-day .load.much i{background:#ff9159}.head-day .load b{background:#fff}
-.side>button+button{margin-left:6px}
+.side>button{margin:0 6px 6px 0}
 .strip{display:grid;gap:4px}
 .side{margin-top:14px}.later{padding-bottom:4px}
 
